@@ -2,8 +2,10 @@ package com.orivonedge.conferencecompanion;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -11,6 +13,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 
 /**
  * Full-offline launcher: the entire web app is bundled inside the APK
@@ -120,7 +123,36 @@ public class FullOfflineActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view,
                                                     WebResourceRequest request) {
-                return false; // all in-app pages stay in the WebView
+                Uri url = request.getUrl();
+                String scheme = url.getScheme() == null
+                        ? "" : url.getScheme().toLowerCase();
+                String host = url.getHost() == null
+                        ? "" : url.getHost().toLowerCase();
+
+                // Our own pages are served from the loopback asset server and
+                // must stay in the WebView.
+                if (("http".equals(scheme) || "https".equals(scheme))
+                        && ("127.0.0.1".equals(host) || "localhost".equals(host))) {
+                    return false;
+                }
+
+                // Everything else belongs to Android: mailto: opens the mail
+                // app, tel: the dialler, geo:/maps links the Maps app, and any
+                // external web page opens in the user's browser. Loading these
+                // in the WebView produced ERR_UNKNOWN_URL_SCHEME (mail/tel) or
+                // a broken in-app copy of a site that expects a real browser.
+                Intent external = new Intent(Intent.ACTION_VIEW, url);
+                try {
+                    startActivity(external);
+                } catch (ActivityNotFoundException e) {
+                    String message = "mailto".equals(scheme)
+                            ? "No email app installed. Email us at "
+                              + url.getSchemeSpecificPart()
+                            : "No app can open this link";
+                    Toast.makeText(FullOfflineActivity.this, message,
+                            Toast.LENGTH_LONG).show();
+                }
+                return true;
             }
         });
 

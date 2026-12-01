@@ -1,0 +1,8 @@
+# The Play listing this app belongs to, and the key allowed to upload to it.
+# The key never enters the repo: it lives in secrets/ or wherever PLAY_JSON_KEY points.
+package_name("com.orivonedge.conferencecompanion")
+
+json_key = ENV["PLAY_JSON_KEY"] ||
+           File.expand_path("../../secrets/play-service-account.json", __dir__)
+
+json_key_file(json_key) if File.exist?(json_key)

@@ -1,0 +1,1 @@
+import{j as t,O as o}from"./index-VYYV49Hf.js";import{M as r}from"./MobileShell-Bfo4dVYL.js";import"./utils-DCADjnpI.js";import"./createLucideIcon-ClnYIoqb.js";import"./calendar-days-BdjVGsz5.js";import"./sparkles-BCq2-Kv3.js";function a(){return t.jsx(r,{children:t.jsx(o,{})})}export{a as component};

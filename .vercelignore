@@ -1,0 +1,21 @@
+# Local build artifacts and non-web material. Without this, `vercel deploy`
+# uploads ~750 MB of APKs, AABs, PDFs and the Android offline bundle, because
+# Vercel's CLI does not fall back to .gitignore in this project.
+android
+dist-android
+.vercel
+node_modules
+.cloud-attachments
+tools
+tester-recruitment
+supabase/.temp
+*.apk
+*.aab
+*.pptx
+*.docx
+*.jpeg
+*.log
+Maiduguri 2026 Conference Programme.pdf
+NSE26-App-Infrastructure-Costs.pdf
+NSE26-App-Presentation.pdf
+Website_Development_Proposal_Daniel_Nicholas.pdf

@@ -1,0 +1,4 @@
+# Pins fastlane so two machines cannot run different versions against one listing.
+source "https://rubygems.org"
+
+gem "fastlane", "~> 2.242"

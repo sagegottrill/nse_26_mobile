@@ -24,8 +24,8 @@ android {
 
         // Google Play requires new apps to target API 36 from 31 Aug 2026.
         targetSdk 36
-        versionCode 17
-        versionName '1.0.16'
+        versionCode 23
+        versionName '1.0.21'
     }
 
     signingConfigs {

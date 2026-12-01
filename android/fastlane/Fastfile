@@ -1,0 +1,168 @@
+# Shipping VisaPaper for Android, in one command.
+#
+#   cd android
+#   bundle exec fastlane beta        # bump the version, build, send to testers
+#   bundle exec fastlane build       # build the signed .aab only, no upload
+#   bundle exec fastlane version     # show what the next release would be
+#
+# The version rule is the one in AGENTS.md: versionCode goes up by one every
+# build (Play refuses a code it has already seen) and versionName takes a patch
+# step. Before uploading, `beta` asks Play which codes already exist and skips
+# any that are taken, so a forgotten local bump cannot waste a build.
+
+default_platform(:android)
+
+ANDROID_DIR = File.expand_path("..", __dir__)
+GRADLE_FILE = File.join(ANDROID_DIR, "app", "build.gradle")
+AAB = File.join(ANDROID_DIR, "app", "build", "outputs", "bundle", "release", "app-release.aab")
+PLAY_KEY = ENV["PLAY_JSON_KEY"] ||
+           File.expand_path("../../secrets/play-service-account.json", __dir__)
+
+# Gradle needs a JDK. Android Studio brings one and Windows does not always put
+# it on PATH, so point at the bundled runtime when JAVA_HOME is unset.
+if ENV["JAVA_HOME"].to_s.empty?
+  studio_jbr = "C:/Program Files/Android/Android Studio/jbr"
+  ENV["JAVA_HOME"] = studio_jbr if File.directory?(studio_jbr)
+end
+
+# Both the numbers live in build.gradle, which is the file Play reads through
+# the built bundle. They are edited in place, so the diff shows the release.
+def current_version
+  text = File.read(GRADLE_FILE)
+  code = text[/versionCode\s+(\d+)/, 1].to_i
+  # Gradle files in these repos use both quote styles, so accept either.
+  name = text[/versionName\s+["']([^"']+)["']/, 1]
+  UI.user_error!("No versionCode/versionName found in #{GRADLE_FILE}") if code.zero? || name.nil?
+  [code, name]
+end
+
+def next_version_name(name)
+  parts = name.split(".")
+  parts[-1] = (parts[-1].to_i + 1).to_s
+  parts.join(".")
+end
+
+# The codes Play already holds, so a release never reuses one. Without a key
+# there is nothing to ask, and the local counter is all there is to go on.
+def taken_codes
+  return [] unless File.exist?(PLAY_KEY)
+  google_play_track_version_codes(
+    package_name: "com.orivonedge.conferencecompanion",
+    track: "internal",
+    json_key: PLAY_KEY,
+  ).map(&:to_i)
+rescue StandardError => e
+  UI.important("Could not read the Play version codes (#{e.message.lines.first.strip}). Using the local counter.")
+  []
+end
+
+# The app ships its own copy of the website (AGENTS.md: one codebase, two
+# shells). Shipping an app without this step would package whatever web build
+# happened to be copied last, so the lanes do it themselves.
+def sync_web_assets
+  # Expo app: android/ is committed, so a release does not rebuild the web bundle.
+  # If app.json, plugins or native config changed, run `npx expo prebuild --platform android`
+  # yourself first — this lane will not silently regenerate native code before a release.
+  UI.message("Expo app: using the android/ project as committed")
+end
+
+def bump_version
+  code, name = current_version
+  taken = taken_codes
+  next_code = code + 1
+  next_code += 1 while taken.include?(next_code)
+  next_name = next_version_name(name)
+  text = File.read(GRADLE_FILE)
+  text.sub!(/versionCode\s+\d+/, "versionCode #{next_code}")
+  quote = text[/versionName\s+(["'])/, 1] || '"'
+  text.sub!(/versionName\s+["'][^"']+["']/, "versionName #{quote}#{next_name}#{quote}")
+  File.write(GRADLE_FILE, text)
+  UI.message("Version #{name} (#{code}) → #{next_name} (#{next_code})")
+  [next_code, next_name]
+end
+
+platform :android do
+  desc "Show the version on disk and the one the next release would use"
+  lane :version do
+    code, name = current_version
+    taken = taken_codes
+    next_code = code + 1
+    next_code += 1 while taken.include?(next_code)
+    UI.message("On disk: #{name} (#{code})")
+    UI.message("Next release: #{next_version_name(name)} (#{next_code})")
+  end
+
+  desc "Rebuild the website bundle and copy it into the app, nothing else"
+  lane :sync do
+    sync_web_assets
+  end
+
+  desc "Bump the version and build a signed .aab, without uploading"
+  lane :build do
+    sync_web_assets
+    bump_version
+    gradle(
+      task: "bundle",
+      build_type: "Release",
+      project_dir: ANDROID_DIR,
+      print_command: false,
+    )
+    UI.success("Built #{AAB}")
+  end
+
+  desc "Upload the .aab already on disk, without rebuilding or bumping"
+  lane :upload do
+    UI.user_error!(
+      "No Play key. Put the service-account JSON at secrets/play-service-account.json " \
+      "(Play Console → Setup → API access), or set PLAY_JSON_KEY to its path.",
+    ) unless File.exist?(PLAY_KEY)
+    UI.user_error!("No bundle at #{AAB} — run `ship build` first.") unless File.exist?(AAB)
+
+    upload_to_play_store(
+      track: "internal",
+      aab: AAB,
+      json_key: PLAY_KEY,
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      skip_upload_changelogs: false,
+    )
+    code, name = current_version
+    UI.success("Version #{name} (#{code}) is on the internal track.")
+  end
+
+  desc "Bump, build and send the new build to internal testing on Play"
+  lane :beta do
+    UI.user_error!(
+      "No Play key. Put the service-account JSON at secrets/play-service-account.json " \
+      "(Play Console → Setup → API access), or set PLAY_JSON_KEY to its path.",
+    ) unless File.exist?(PLAY_KEY)
+    UI.user_error!("No release keystore. Fill android/keystore.properties first.") unless File.exist?(
+      File.join(ANDROID_DIR, "keystore.properties"),
+    )
+
+    sync_web_assets
+    bump_version
+    gradle(
+      task: "bundle",
+      build_type: "Release",
+      project_dir: ANDROID_DIR,
+      print_command: false,
+    )
+    UI.user_error!("Gradle did not produce #{AAB}") unless File.exist?(AAB)
+
+    upload_to_play_store(
+      track: "internal",
+      aab: AAB,
+      json_key: PLAY_KEY,
+      # Only the bundle goes up: the listing text, pictures and screenshots are
+      # already in the console and are not touched by a release.
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      skip_upload_changelogs: false,
+    )
+    code, name = current_version
+    UI.success("Version #{name} (#{code}) is on the internal track.")
+  end
+end

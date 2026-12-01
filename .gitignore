@@ -78,3 +78,8 @@ tools/
 
 # Supabase CLI local state
 supabase/.temp/
+
+# Android release bundles (store uploads, not source)
+release/
+*.aab
+*.apk

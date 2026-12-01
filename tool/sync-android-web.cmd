@@ -25,6 +25,9 @@ if exist "%DST%\web" rmdir /s /q "%DST%\web"
 if exist "%DST%\assets" rmdir /s /q "%DST%\assets"
 if exist "%DST%\index.html" del /q "%DST%\index.html"
 
-xcopy "%SRC%\*" "%DST%\" /e /i /q >nul
+REM /y: overwrite without prompting. Without it xcopy stops on every
+REM pre-existing file that is not part of the bundle (favicon, icons, hotels),
+REM which hangs an unattended rebuild forever.
+xcopy "%SRC%\*" "%DST%\" /e /i /q /y >nul
 echo Synced %SRC% -^> %DST% (assets root)
 endlocal

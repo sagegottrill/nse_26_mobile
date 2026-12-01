@@ -13,6 +13,11 @@ import { EVENT_CONFIG } from "@/lib/event-config";
 import { conferenceSchedule } from "@/data/conference-schedule";
 import { answerLocally, relevantKnowledge } from "@/lib/concierge-knowledge";
 
+// Google retires and rate-limits individual model aliases (gemini-3.8-flash
+// currently answers 503 under load). Try a small ordered set so one overloaded
+// model can never leave the concierge with an empty reply.
+const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview"];
+
 const liveContextCache = new Map<string, { expiresAt: number; value: Promise<string> }>();
 
 function cachedLiveContext(key: string, load: () => Promise<string>): Promise<string> {
@@ -191,10 +196,8 @@ export const Route = createFileRoute("/api/chat")({
             apiKey: key,
             headers: { Authorization: `Bearer ${key}` },
           });
-          const result = streamText({
-            model: gemini("gemini-3.8-flash"),
-            system:
-              `You are a friendly, capable assistant for ${EVENT_CONFIG.name} ${EVENT_CONFIG.year} (${EVENT_CONFIG.brandName}). The conference runs ${EVENT_CONFIG.dates} at ${EVENT_CONFIG.venue.name}, ${EVENT_CONFIG.venue.address}.
+          const systemPrompt =
+            `You are a friendly, capable assistant for ${EVENT_CONFIG.name} ${EVENT_CONFIG.year} (${EVENT_CONFIG.brandName}). The conference runs ${EVENT_CONFIG.dates} at ${EVENT_CONFIG.venue.name}, ${EVENT_CONFIG.venue.address}.
 
 Help with the full conference experience: schedules and activities, speakers, registration, venue and halls, hotels, transport, local amenities, safety, and using the app. You may also answer general questions naturally; do not force every conversation into an FAQ or redirect users just because their question is not an FAQ. If a conference-specific detail is not in the supplied information, say so plainly instead of guessing. For general topics, distinguish general knowledge from official conference information.
 
@@ -210,12 +213,61 @@ WI-FI: ${EVENT_CONFIG.wifi.ssid} / ${EVENT_CONFIG.wifi.password}
 CONFERENCE HOTLINE: ${EVENT_CONFIG.primaryHotline}
 
 RELEVANT CONFERENCE INFORMATION:
-${eventContext || "No matching reference entry was found. Ask a brief clarifying question when needed."}`.trim(),
-            messages: await convertToModelMessages(messages.slice(-12)),
-            maxOutputTokens: 500,
+${eventContext || "No matching reference entry was found. Ask a brief clarifying question when needed."}`.trim();
+
+          const modelMessages = await convertToModelMessages(messages.slice(-12));
+
+          const stream = createUIMessageStream({
+            originalMessages: messages,
+            execute: async ({ writer }) => {
+              const textId = "gemini";
+              let started = false;
+              const failures: string[] = [];
+
+              for (const modelName of GEMINI_MODELS) {
+                try {
+                  const result = streamText({
+                    model: gemini(modelName),
+                    system: systemPrompt,
+                    messages: modelMessages,
+                    maxOutputTokens: 700,
+                    maxRetries: 1,
+                  });
+
+                  for await (const delta of result.textStream) {
+                    if (!delta) continue;
+                    if (!started) {
+                      writer.write({ type: "text-start", id: textId });
+                      started = true;
+                    }
+                    writer.write({ type: "text-delta", id: textId, delta });
+                  }
+
+                  if (started) break;
+                  failures.push(`${modelName}: empty response`);
+                } catch (modelError) {
+                  const detail =
+                    modelError instanceof Error ? modelError.message : String(modelError);
+                  failures.push(`${modelName}: ${detail}`);
+                  console.warn(`[Chat] ${modelName} failed: ${detail}`);
+                  if (started) break;
+                }
+              }
+
+              if (started) {
+                writer.write({ type: "text-end", id: textId });
+                return;
+              }
+
+              console.error("[Chat] Every Gemini model failed:", failures.join(" | "));
+              const answer = answerLocally(question, userQuestions(messages).slice(-3, -1));
+              writer.write({ type: "text-start", id: "local" });
+              writer.write({ type: "text-delta", id: "local", delta: answer });
+              writer.write({ type: "text-end", id: "local" });
+            },
           });
 
-          return result.toUIMessageStreamResponse({ originalMessages: messages });
+          return createUIMessageStreamResponse({ stream });
         } catch (err) {
           console.error("Chat error", err);
           const message = err instanceof Error ? err.message : "Unknown error";
